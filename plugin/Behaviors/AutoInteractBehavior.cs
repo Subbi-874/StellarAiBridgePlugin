@@ -19,6 +19,7 @@ public sealed class AutoInteractBehavior : IBehavior
     private const float NpcApproachStopDist = 2.2f;
     private const float NpcInteractRangeHoriz = 4.2f;
     private const float NpcInteractRange3D = 5.5f;
+    private const float WorldActPollIntervalSec = 0.4f;
 
     private readonly IPluginServices _services;
     private readonly BridgeConfig? _config;
@@ -56,6 +57,9 @@ public sealed class AutoInteractBehavior : IBehavior
     private float _elapsed;
     private float _cooldown;
     private int _triggerCount;
+    private float _worldActPollTimer;
+    private int _activeWorldActId;
+    private int _activeWorldActState;
 
     public string Kind => "auto_interact";
     public bool IsFinished { get; private set; }
@@ -119,6 +123,9 @@ public sealed class AutoInteractBehavior : IBehavior
         _intraWarpedOnce = false;
         _hasNpcTarget = false;
         _lastDistance = float.MaxValue;
+        _worldActPollTimer = 0f;
+        _activeWorldActId = 0;
+        _activeWorldActState = 0;
 
         if (_requestedActivityId > 0 || !string.IsNullOrEmpty(_activityQuery))
         {
@@ -189,6 +196,9 @@ public sealed class AutoInteractBehavior : IBehavior
                 _boost?.Reset();
                 _moveDriver?.Stop(this);
                 _settleTimer = 1.5f;
+                _worldActPollTimer = 0f;
+                _activeWorldActId = 0;
+                _activeWorldActState = 0;
             }
             _phase = "waiting_world";
             _detail = _hasNpcTarget
@@ -277,6 +287,9 @@ public sealed class AutoInteractBehavior : IBehavior
         {
             _boost?.Reset();
             _moveDriver?.Stop(this);
+            _worldActPollTimer = 0f;
+            _activeWorldActId = 0;
+            _activeWorldActState = 0;
 
             if (_triggerCount > 0 && _traversal.GetSceneType(mySceneId) == 2)
             {
@@ -342,6 +355,41 @@ public sealed class AutoInteractBehavior : IBehavior
         _teleportAttempts = 0;
         _transferWaitTimer = 0f;
 
+        _worldActPollTimer -= deltaTime;
+        if (_worldActPollTimer <= 0f)
+        {
+            _worldActPollTimer = WorldActPollIntervalSec;
+            if (_traversal.ReadActiveWorldActState(out int actId, out int flowState))
+            {
+                _activeWorldActId = actId;
+                _activeWorldActState = flowState;
+            }
+        }
+
+        // Stand completely still while inside a 유성도 WorldAct booth (1=Waiting, 2=Ready, 3=Playing, 4=End, 5=Settlement).
+        // As soon as eliminated or returned outside, WorldActActivityData resets to activityId=0 / state=0 and NPC approach resumes.
+        if (_activeWorldActId > 0 && _activeWorldActState is >= 1 and <= 5)
+        {
+            _boost?.Reset();
+            _moveDriver?.Stop(this);
+            _phase = _activeWorldActState switch
+            {
+                1 => "world_act_waiting",
+                2 => "world_act_ready",
+                3 => "world_act_playing",
+                _ => "world_act_ending",
+            };
+            string stateLabel = _activeWorldActState switch
+            {
+                1 => "입장 대기 중",
+                2 => "게임 준비 중",
+                3 => "컨텐츠 진행 중",
+                _ => "결과 정리 중",
+            };
+            _detail = $"'{_targetName}' {stateLabel} — 제자리 정지, 탈락/종료 시 자동 복귀 ({_triggerCount}회 입장)";
+            return;
+        }
+
         var sp = _services.PlayerState.Position;
 
         if (_triggerCount == 0
@@ -400,6 +448,7 @@ public sealed class AutoInteractBehavior : IBehavior
                 _cooldown = _intervalSec;
                 _phase = "triggered";
                 triggeredThisTick = true;
+                _worldActPollTimer = 0.15f;
 
                 if (_maxCount > 0 && _triggerCount >= _maxCount)
                 {
@@ -419,6 +468,8 @@ public sealed class AutoInteractBehavior : IBehavior
                 _phase = "approaching_npc";
 
             float baseScale = horizDist >= 4.0f ? 1.0f : 0.65f;
+            bool inActivityLoop = _triggerCount > 0 || horizDist <= 28.0f;
+            bool allowBoost = !inActivityLoop && horizDist >= 8.0f;
             _boost?.DriveWithSmartNav(
                 this,
                 _moveDriver!,
@@ -429,8 +480,10 @@ public sealed class AutoInteractBehavior : IBehavior
                 horizDist,
                 baseScale,
                 hasTargetElevation: true,
-                useBoost: horizDist >= 8.0f,
-                targetKey: _targetActivityId);
+                useBoost: allowBoost,
+                targetKey: _targetActivityId,
+                allowLedgeClimb: false,
+                suppressJump: inActivityLoop);
 
             _detail = $"'{_targetName}' NPC({_targetNpcName}) 이동 중 ({horizDist:F0}m, {_triggerCount}회 입장)";
             return;
@@ -512,6 +565,8 @@ public sealed class AutoInteractBehavior : IBehavior
             snap["activity_name"] = _targetName;
             snap["npc_name"] = _targetNpcName;
             snap["target_scene_id"] = _targetSceneId;
+            snap["active_world_act_id"] = _activeWorldActId;
+            snap["active_world_act_state"] = _activeWorldActState;
             if (_lastDistance < 1e6f)
                 snap["distance"] = MathF.Round(_lastDistance, 1);
         }

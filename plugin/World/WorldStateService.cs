@@ -73,6 +73,7 @@ public sealed class WorldStateService : IDisposable
     private readonly BridgeConfig _config;
     private readonly ISocialAdapter _social;
     private readonly HashSet<EntityId> _observedEntities = new();
+    private int _lastObservedSceneId;
     private readonly Dictionary<long, long> _lastSocialRequestMs = new();
     private readonly Dictionary<long, long> _lastLuaSocialPollMs = new();
     private readonly Dictionary<long, CachedLuaSocial> _luaSocialCache = new();
@@ -1275,6 +1276,17 @@ public sealed class WorldStateService : IDisposable
 
     private void OnCombatEvent(CombatEvent ev)
     {
+        int sid = GetLocalSceneId();
+        if (sid > 0 && sid != _lastObservedSceneId)
+        {
+            _lastObservedSceneId = sid;
+            _observedEntities.Clear();
+        }
+        else if (_observedEntities.Count >= 2048)
+        {
+            _observedEntities.Clear();
+        }
+
         switch (ev)
         {
             case CombatEvent.EntityBuffsSeeded s when !s.TargetId.IsNone:

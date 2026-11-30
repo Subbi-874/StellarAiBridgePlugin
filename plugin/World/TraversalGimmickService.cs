@@ -422,6 +422,26 @@ public sealed class TraversalGimmickService
 
     public int GetSceneType(int sceneId) => _movement.GetSceneType(sceneId);
 
+    /// <summary>
+    /// Reads the local player's per-client <c>Z.ContainerMgr.WorldActActivityData</c> state
+    /// (<c>activityId</c> &amp; <c>flowInfo.state</c>: 0=Null, 1=Waiting, 2=Ready, 3=Playing, 4=End, 5=Settlement).
+    /// </summary>
+    public bool ReadActiveWorldActState(out int activityId, out int flowState)
+    {
+        activityId = 0;
+        flowState = 0;
+        if (!_movement.IsLuaReady)
+            return false;
+
+        JsonObject? res = _movement.ReadActiveWorldActState();
+        if (res == null || res["ok"]?.GetValue<bool>() != true)
+            return false;
+
+        activityId = res["activity_id"]?.GetValue<int>() ?? 0;
+        flowState = res["flow_state"]?.GetValue<int>() ?? 0;
+        return true;
+    }
+
     public List<TimedActivityEntry> ListTimedActivities(string? queryFilter = null, bool openOnly = false)
     {
         var list = new List<TimedActivityEntry>();

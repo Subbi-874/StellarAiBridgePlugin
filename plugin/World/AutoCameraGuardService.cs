@@ -51,6 +51,9 @@ public sealed class AutoCameraGuardService : IDisposable
     private object? _enumZoomMax;
     private object? _enumCurZoom;
     private object? _enumCmVertical;
+    private object[]? _argCurZoom;
+    private object[]? _argZoomMax;
+    private object[]? _argCmVertical;
 
     private PropertyInfo? _piPicInst;
     private MethodInfo? _miPicZoom;
@@ -69,6 +72,8 @@ public sealed class AutoCameraGuardService : IDisposable
     private int _lastCamState = -1;
     private bool _wasCamAnim;
     private bool _wasAutoCombatOn;
+    private float _idleRuntimePollTimer;
+    private bool _cachedAutoCombatOn;
 
     // Restore scheduling & closed-loop pulse guard
     private float _pendingDelay;
@@ -162,6 +167,16 @@ public sealed class AutoCameraGuardService : IDisposable
         _lastPlayerPos = playerVec;
         _hasLastPlayerPos = true;
 
+        bool urgentTransition = _wasLoading || sceneChanged || bigWarpJump || _bigSkillEndedFlag || _restoreWindow > 0f || _recentTransitionGrace > 0f;
+        _idleRuntimePollTimer -= dt;
+        if (!urgentTransition && _idleRuntimePollTimer > 0f)
+        {
+            if (_periodicCheckTimer > 0f)
+                _periodicCheckTimer = MathF.Max(0f, _periodicCheckTimer - dt);
+            return;
+        }
+        _idleRuntimePollTimer = 0.20f;
+
         ReadCameraRuntime(out object? camMgr, out int camState, out bool isCamAnim, out float curZoom, out float zoomMax, out float curVert, out float elevDeg);
 
         if (_wasLoading || sceneChanged || bigWarpJump)
@@ -180,7 +195,8 @@ public sealed class AutoCameraGuardService : IDisposable
             QueueRestore(delay: 0.18f, window: 0.65f, grace: 4.0f);
         }
 
-        bool autoCombatOn = _autoCombat.DesiredEnabled || ReadInGameAutoBattle();
+        _cachedAutoCombatOn = _autoCombat.DesiredEnabled || ReadInGameAutoBattle();
+        bool autoCombatOn = _cachedAutoCombatOn;
         bool botActive = autoCombatOn || _behaviors.Current != null || _recentTransitionGrace > 0f;
 
         if (autoCombatOn && !_wasAutoCombatOn)
@@ -421,6 +437,8 @@ public sealed class AutoCameraGuardService : IDisposable
                 {
                     _enumZoomMax = Enum.ToObject(ctxEnum, 1);
                     _enumCurZoom = Enum.ToObject(ctxEnum, 3);
+                    _argZoomMax = new[] { _enumZoomMax };
+                    _argCurZoom = new[] { _enumCurZoom };
                     _miGetContextMember = cmType.GetMethod("GetContextMember", BindingFlags.Public | BindingFlags.Instance, null, new[] { ctxEnum }, null);
                     _miSetContextMember = cmType.GetMethod("SetContextMember", BindingFlags.Public | BindingFlags.Instance, null, new[] { ctxEnum, typeof(float) }, null);
                 }
@@ -428,6 +446,7 @@ public sealed class AutoCameraGuardService : IDisposable
                 if (flEnum != null)
                 {
                     _enumCmVertical = Enum.ToObject(flEnum, 3);
+                    _argCmVertical = new[] { _enumCmVertical };
                     _miGetCmFreeLook = cmType.GetMethod("GetCmFreeLook", BindingFlags.Public | BindingFlags.Instance, null, new[] { flEnum }, null);
                     _miSetCmFreeLook = cmType.GetMethod("SetCmFreeLook", BindingFlags.Public | BindingFlags.Instance, null, new[] { flEnum, typeof(float) }, null);
                 }
@@ -518,17 +537,17 @@ public sealed class AutoCameraGuardService : IDisposable
 
             if (_miGetContextMember != null && _enumCurZoom != null)
             {
-                object? z = _miGetContextMember.Invoke(camMgr, new[] { _enumCurZoom });
+                object? z = _miGetContextMember.Invoke(camMgr, _argCurZoom ??= new[] { _enumCurZoom });
                 if (z != null) curZoom = Convert.ToSingle(z, CultureInfo.InvariantCulture);
             }
             if (_miGetContextMember != null && _enumZoomMax != null)
             {
-                object? zm = _miGetContextMember.Invoke(camMgr, new[] { _enumZoomMax });
+                object? zm = _miGetContextMember.Invoke(camMgr, _argZoomMax ??= new[] { _enumZoomMax });
                 if (zm != null) zoomMax = Convert.ToSingle(zm, CultureInfo.InvariantCulture);
             }
             if (_miGetCmFreeLook != null && _enumCmVertical != null)
             {
-                object? v = _miGetCmFreeLook.Invoke(camMgr, new[] { _enumCmVertical });
+                object? v = _miGetCmFreeLook.Invoke(camMgr, _argCmVertical ??= new[] { _enumCmVertical });
                 if (v != null) curVert = Convert.ToSingle(v, CultureInfo.InvariantCulture);
             }
 

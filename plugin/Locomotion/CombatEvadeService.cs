@@ -140,6 +140,8 @@ public sealed class CombatEvadeService : IDisposable
     private float _dodgeRetryTimer;
     private Vector3 _dodgeBurstDir;
     private bool _evadeDriving;
+    private float _inCombatPollTimer;
+    private volatile bool _cachedInCombat;
 
     public CombatEvadeService(
         IPluginServices services,
@@ -166,7 +168,7 @@ public sealed class CombatEvadeService : IDisposable
         _config.EnableAutoEvade
         && _autoCombat.DesiredEnabled
         && _services.ClientState.Phase == GamePhase.World
-        && ReadLiveInCombat();
+        && _cachedInCombat;
 
     public void Tick(float dt)
     {
@@ -182,6 +184,8 @@ public sealed class CombatEvadeService : IDisposable
             || (_services.ClientState.UiState & GameUIState.Loading) != 0
             || !_services.PlayerState.IsAvailable)
         {
+            _cachedInCombat = false;
+            _inCombatPollTimer = 0f;
             ClearAllHazards();
             EndEvade();
             return;
@@ -193,7 +197,24 @@ public sealed class CombatEvadeService : IDisposable
             InstallHooks();
         }
 
-        bool inCombat = ReadLiveInCombat();
+        bool inCombat;
+        if (!_config.EnableAutoEvade || !_autoCombat.DesiredEnabled)
+        {
+            _cachedInCombat = false;
+            _inCombatPollTimer = 0f;
+            inCombat = false;
+        }
+        else
+        {
+            _inCombatPollTimer -= dt;
+            if (_inCombatPollTimer <= 0f)
+            {
+                _inCombatPollTimer = 0.15f;
+                _cachedInCombat = ReadLiveInCombat();
+            }
+            inCombat = _cachedInCombat;
+        }
+
         bool activeCondition = _config.EnableAutoEvade
             && _autoCombat.DesiredEnabled
             && _services.PlayerState.Health > 0

@@ -41,6 +41,7 @@ public interface IMovementAdapter : ICapabilityProbe
     JsonObject? TryBeginGimmickInteraction(long wantUuid, int wantCfg, int wantSeat);
     JsonObject? TryTriggerInRangeInteraction(string? labelFilter);
     JsonObject ListTimedActivitiesRaw(string? queryFilter = null, bool openOnly = false);
+    JsonObject? ReadActiveWorldActState();
 
     // ─── Mobility Skills & Native Metrics ───
     JsonObject? QueryReadyMobilitySkillSlot(int explicitSlot, string nameHint);

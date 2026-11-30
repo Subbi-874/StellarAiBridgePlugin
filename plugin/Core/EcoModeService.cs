@@ -73,6 +73,10 @@ public sealed class EcoModeService : IDisposable
     private bool _textureLimitProbed;
     private PropertyInfo? _piAudioVolume;
     private bool _audioProbed;
+    private bool _profilerProbed;
+    private MethodInfo? _miProfAlloc;
+    private MethodInfo? _miProfReserved;
+    private MethodInfo? _miProfGfx;
 
     public string ConfiguredMode => _config.EcoMode;
     public bool IsPausedByFocus => _pausedByFocus;
@@ -606,6 +610,35 @@ public sealed class EcoModeService : IDisposable
         };
     }
 
+    private void ResolveProfilerMethods()
+    {
+        if (_profilerProbed) return;
+        _profilerProbed = true;
+        try
+        {
+            var pt = InteropResolver.FindType("UnityEngine.Profiling.Profiler");
+            if (pt == null) return;
+            const BindingFlags flags = BindingFlags.Public | BindingFlags.Static;
+            _miProfAlloc = pt.GetMethod("GetTotalAllocatedMemoryLong", flags, null, Type.EmptyTypes, null);
+            _miProfReserved = pt.GetMethod("GetTotalReservedMemoryLong", flags, null, Type.EmptyTypes, null);
+            _miProfGfx = pt.GetMethod("GetAllocatedMemoryForGraphicsDriver", flags, null, Type.EmptyTypes, null);
+        }
+        catch { }
+    }
+
+    private static double? ReadProfilerMb(MethodInfo? mi)
+    {
+        if (mi == null) return null;
+        try
+        {
+            object? val = mi.Invoke(null, null);
+            if (val != null)
+                return Math.Round(Convert.ToInt64(val) / (1024.0 * 1024.0), 1);
+        }
+        catch { }
+        return null;
+    }
+
     public JsonObject GetStatusJson()
     {
         long wsMb = 0, privMb = 0;
@@ -617,6 +650,19 @@ public sealed class EcoModeService : IDisposable
         }
         catch { }
 
+        double dotnetGcMb = Math.Round(GC.GetTotalMemory(false) / (1024.0 * 1024.0), 1);
+        double? il2cppGcMb = null;
+        try
+        {
+            il2cppGcMb = Math.Round(Il2CppSystem.GC.GetTotalMemory(false) / (1024.0 * 1024.0), 1);
+        }
+        catch { }
+
+        ResolveProfilerMethods();
+        double? unityAllocMb = ReadProfilerMb(_miProfAlloc);
+        double? unityReservedMb = ReadProfilerMb(_miProfReserved);
+        double? unityGfxMb = ReadProfilerMb(_miProfGfx);
+
         return new JsonObject
         {
             ["mode"] = _config.EcoMode,
@@ -627,7 +673,12 @@ public sealed class EcoModeService : IDisposable
             ["relaxed_for_activity"] = _relaxedForActivity,
             ["blanked_cameras"] = _blankedCameras.Count,
             ["working_set_mb"] = wsMb,
-            ["private_mb"] = privMb
+            ["private_mb"] = privMb,
+            ["dotnet_gc_mb"] = dotnetGcMb,
+            ["il2cpp_gc_mb"] = il2cppGcMb.HasValue ? JsonValue.Create(il2cppGcMb.Value) : null,
+            ["unity_alloc_mb"] = unityAllocMb.HasValue ? JsonValue.Create(unityAllocMb.Value) : null,
+            ["unity_reserved_mb"] = unityReservedMb.HasValue ? JsonValue.Create(unityReservedMb.Value) : null,
+            ["unity_gfx_mb"] = unityGfxMb.HasValue ? JsonValue.Create(unityGfxMb.Value) : null
         };
     }
 

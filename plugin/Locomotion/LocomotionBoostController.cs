@@ -63,6 +63,7 @@ public sealed class LocomotionBoostController
     private bool _dodgePulseActive;
     private int _lastReleaseTickFrame = -1;
     private bool _jumpHeld;
+    private bool _suppressJump;
     private string _activeBoostMode = "walk";
 
     // Stamina conservation & swim safety state
@@ -134,6 +135,7 @@ public sealed class LocomotionBoostController
 
     public void Reset()
     {
+        _suppressJump = false;
         ResetBoostInputsOnly();
         _conservingStamina = false;
         _effectiveConserveFloor = 0f;
@@ -228,7 +230,8 @@ public sealed class LocomotionBoostController
         bool hasTargetElevation = true,
         bool useBoost = true,
         long targetKey = 0L,
-        bool allowLedgeClimb = false)
+        bool allowLedgeClimb = false,
+        bool suppressJump = false)
     {
         string mode = DriveWithSmartNavCore(
             owner,
@@ -242,7 +245,8 @@ public sealed class LocomotionBoostController
             hasTargetElevation,
             useBoost,
             targetKey,
-            allowLedgeClimb);
+            allowLedgeClimb,
+            suppressJump);
 
         if (_stallDetector != null)
         {
@@ -280,8 +284,24 @@ public sealed class LocomotionBoostController
         bool hasTargetElevation,
         bool useBoost,
         long targetKey,
-        bool allowLedgeClimb)
+        bool allowLedgeClimb,
+        bool suppressJump)
     {
+        _suppressJump = suppressJump;
+        if (suppressJump)
+        {
+            _jumpTriggerTimer = 0f;
+            _rapidJumpActiveTimer = 0f;
+            _gapDoubleJumpTimer = 0f;
+            _gapRemainingAirJumps = 0;
+            if (_jumpHeld)
+            {
+                InvokeJump(false);
+                _jumpHeld = false;
+            }
+            _jumpReleaseTimer = 0f;
+        }
+
         int sceneType = _movement.GetSceneType(sceneId);
         var zoneProfile = LocomotionRules.GetZoneProfile(sceneType);
         bool isWallClimbingNow = _lastActorState == ActorStatePedalWall || _lastActorState == ActorStateClimb;
@@ -1404,6 +1424,9 @@ public sealed class LocomotionBoostController
 
     private bool InvokeJump(bool pressed)
     {
+        if (pressed && _suppressJump)
+            return false;
+
         try
         {
             var pic = _piPicInstance?.GetValue(null);

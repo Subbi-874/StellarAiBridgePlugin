@@ -1597,6 +1597,34 @@ return { ok = true, activities = items }
             : new JsonObject { ["ok"] = false, ["error"] = ev["error"]?.GetValue<string>() ?? "lua_eval_failed" };
     }
 
+    public JsonObject? ReadActiveWorldActState()
+    {
+        if (!_lua.IsReady)
+            return null;
+
+        var ev = _lua.Eval(@"
+local actId = 0
+local flowState = 0
+pcall(function()
+  local wa = Z.ContainerMgr and Z.ContainerMgr.WorldActActivityData
+  if wa then
+    actId = tonumber(wa.activityId or 0) or 0
+    if wa.flowInfo then
+      flowState = tonumber(wa.flowInfo.state or 0) or 0
+    end
+  end
+  if actId <= 0 and Z.DataMgr then
+    local wad = Z.DataMgr.Get('world_act_data')
+    if wad and wad.GetCurrentActivityId then
+      actId = tonumber(wad:GetCurrentActivityId() or 0) or 0
+    end
+  end
+end)
+return { ok = true, activity_id = actId, flow_state = flowState }
+");
+        return ev["ok"]?.GetValue<bool>() == true && ev["result"] is JsonObject ro ? ro : null;
+    }
+
     private const string SharedGimmickScanLua = @"
 local itbl = Z.TableMgr and Z.TableMgr.GetTable('InteractiveTableMgr')
 local iov = Z.TableMgr and Z.TableMgr.GetTable('InteractionOverrideTableMgr')
